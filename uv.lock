@@ -139,7 +139,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "extdeps", marker = "python_full_version >= '3.10'", git = "https://github.com/glensk/extdeps?rev=6dd3c0abff8dbbd111df14eb483cdde9b1c68900" }]
+requires-dist = [{ name = "extdeps", marker = "python_full_version >= '3.10'", git = "https://github.com/glensk/extdeps?rev=v0.2.0" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -172,8 +172,8 @@ wheels = [
 
 [[package]]
 name = "extdeps"
-version = "0.1.0"
-source = { git = "https://github.com/glensk/extdeps?rev=6dd3c0abff8dbbd111df14eb483cdde9b1c68900#6dd3c0abff8dbbd111df14eb483cdde9b1c68900" }
+version = "0.2.0"
+source = { git = "https://github.com/glensk/extdeps?rev=v0.2.0#6e732bd02fbec1fde55fbbc78f835695dcae4782" }
 
 [[package]]
 name = "importlib-metadata"

@@ -10,6 +10,9 @@ Tables:
 ``[settings]`` (all optional)
     ``key_dir``, ``state_dir``, ``ssh``, ``ssh_keygen``, ``path`` (the fixed PATH
     ``deploy-git run`` resolves ``argv[0]`` on), ``lock_timeout_s``, ``net_timeout_s``.
+    The default ``path`` (:func:`default_fixed_path`) includes ``bin/`` of the ``mydotfiles``
+    checkout as the installed code-root resolver places it; it is resolved once, when
+    ``sync`` normalizes a source without ``path``, and the runtime JSON holds the result.
 ``[[key]]``
     ``name``, ``path``, ``fingerprint``, ``host``, ``repo``, ``direction``
     (``read``/``write``), ``remote_key_id``, ``policy_id`` (required for active
@@ -30,8 +33,10 @@ accepted and are the only way two keys may cover the same repository and directi
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,13 +48,62 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "state_dir": "~/.local/state/deploykey",
     "ssh": "/usr/bin/ssh",
     "ssh_keygen": "/usr/bin/ssh-keygen",
-    "path": (
-        "~/.local/bin:~/obsidian/42-Git/home/mydotfiles/bin:/opt/homebrew/bin:"
-        "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    ),
+    "path": None,  # filled by default_fixed_path() when the source has no [settings] path
     "lock_timeout_s": 600,
     "net_timeout_s": 120,
 }
+
+# The default fixed PATH; {mydotfiles} is the checkout of the repo with id "mydotfiles".
+DEFAULT_PATH = (
+    "~/.local/bin:{mydotfiles}/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+)
+MYDOTFILES_ID = "mydotfiles"
+# Without the code-root resolver: the checkout's location before repos left the vault.
+LEGACY_MYDOTFILES = "~/obsidian/42-Git/home/mydotfiles"
+CODEROOT_FILE = "~/.local/lib/coderoot/coderoot.py"
+
+
+def _coderoot() -> Any:
+    """The installed code-root resolver module (loaded per call), or ``None`` without one."""
+    path = Path(os.path.expanduser(CODEROOT_FILE))
+    if not path.is_file():
+        return None
+    name = "_deploykey_coderoot"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RefusedError(f"cannot load the code-root resolver {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses (Python 3.9) look the module up here
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        del sys.modules[name]
+        raise RefusedError(f"cannot load the code-root resolver {path}: {exc}") from exc
+    return module
+
+
+def mydotfiles_dir() -> str:
+    """The mydotfiles checkout: the code-root registry's entry, else the legacy vault path.
+
+    A registry error (unknown, retired, unreadable) is refused, never answered by the
+    legacy path (it may be a stale clone).
+    """
+    coderoot = _coderoot()
+    if coderoot is None:
+        return LEGACY_MYDOTFILES
+    try:
+        return str(coderoot.repo_dir(MYDOTFILES_ID, check=False))
+    except LookupError as exc:  # coderoot.CodeRootError
+        raise RefusedError(
+            f"settings: path default: the code-root registry cannot place "
+            f"{MYDOTFILES_ID!r} ({exc}); set [settings] path explicitly"
+        ) from exc
+
+
+def default_fixed_path() -> str:
+    """The fixed PATH used when the inventory source sets no ``[settings] path``."""
+    return DEFAULT_PATH.format(mydotfiles=mydotfiles_dir())
+
 
 KEY_FIELDS = {
     "name",
@@ -268,6 +322,8 @@ def _settings(raw: Any) -> Settings:
     if unknown:
         raise RefusedError(f"settings: unknown field(s) {sorted(unknown)}")
     merged = dict(DEFAULT_SETTINGS, **raw)
+    if "path" not in raw:
+        merged["path"] = default_fixed_path()
     for name in ("lock_timeout_s", "net_timeout_s"):
         value = merged[name]
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:

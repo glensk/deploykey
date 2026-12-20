@@ -19,7 +19,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
+from deploykey import inventory
 from deploykey.inventory import Inventory, build, normalize
 
 GIT = shutil.which("git") or "/usr/bin/git"
@@ -87,6 +89,10 @@ class Sandbox(unittest.TestCase):
         )
         for name in ("GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "DEPLOYKEY_CONFIG"):
             os.environ.pop(name, None)
+        # The default settings.path never consults this host's code-root resolver.
+        coderoot = mock.patch.object(inventory, "CODEROOT_FILE", str(self.root / "no-coderoot.py"))
+        coderoot.start()
+        self.addCleanup(coderoot.stop)
         (self.root / "gitconfig").write_text(
             "[init]\n\tdefaultBranch = main\n[submodule]\n\trecurse = true\n"
             "[commit]\n\tgpgsign = false\n"
