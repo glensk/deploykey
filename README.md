@@ -66,8 +66,9 @@ pins it in its own project: `uv add "deploykey @ git+https://github.com/glensk/d
   host). Authentication, host-key, protocol, ref-update and merge failures are never
   retried; exhaustion still exits 4. A retried success names the failure it absorbed.
 - Every attempt rewrites `<evidence>.json` (`last_attempt_at`, `last_attempt_rc`,
-  `last_success_at`, `pushed_sha`, `remote_oid`, `helper_sha`); a failure keeps the last
-  success fields.
+  `last_success_at`, `pushed_sha`, `remote_oid`, `failed_sha`, `helper_sha`); a failure
+  keeps the last success fields. `deploykey check` treats a failed push as resolved once
+  its commit is in the live remote branch; if that cannot be read, it stays a problem.
 
 Exit codes: 0 ok, 1 red findings (`check`/`audit`), 2 usage, 3 refused, 4 network/remote/
 local-command failure.

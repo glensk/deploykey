@@ -24,6 +24,7 @@ from deploykey.check import (
     venv_deploykey_sha,
 )
 from deploykey.inventory import build, normalize
+from deploykey.ops import push
 from deploykey.reconcile import Reconciler, protected_branch_body, ruleset_body
 from deploykey.tools import ApiError
 
@@ -209,6 +210,41 @@ class CheckOnlineTest(Sandbox):
         del os.environ["GIT_COMMITTER_DATE"]
         report = run_check(self.inventory(), helper=HELPER, api=api.check)
         self.assertTrue(any("ahead" in t for t in problems(report, "stuck")))
+
+    def test_failed_push_is_resolved_once_its_commit_is_in_the_remote(self) -> None:
+        """A failed push stayed red for weeks after its commit had reached the remote by hand."""
+        inv = self.inventory()
+        api = self.api(["deletion", "non_fast_forward"])
+        other = self.root / "other"
+        run([GIT, "clone", "-q", str(self.bare), other])
+        self.commit(other, "theirs.txt")
+        run([GIT, "-C", other, "push", "-q", "origin", "main"])
+        sha = self.commit(self.checkout)
+        self.assertEqual(push(inv, "demo-push").rc, 4)
+        record = self.evidence()
+        self.assertEqual(record["failed_sha"], sha)
+        old_format = {k: v for k, v in record.items() if k != "failed_sha"}
+        path = self.state / "demo-push.json"
+
+        def publication(data: dict[str, Any]) -> list[str]:
+            path.write_text(json.dumps(data))
+            return problems(run_check(inv, helper=HELPER, api=api.check), "publication")
+
+        # really missing, also when the remote tip is known locally
+        run([GIT, "-C", self.checkout, "fetch", "-q", str(self.bare), "main"])
+        for data in (record, old_format):
+            self.assertTrue(publication(data))
+        # merged and pushed by hand, then more commits on top; the record is untouched
+        run([GIT, "-C", self.checkout, "merge", "-q", "--no-edit", "FETCH_HEAD"])
+        self.commit(self.checkout, "later.txt")
+        run([GIT, "-C", self.checkout, "push", "-q", str(self.bare), "main"])
+        for data in (record, old_format):
+            self.assertEqual(publication(data), [])
+        # a failure that names no commit has nothing to be resolved by
+        self.assertTrue(publication({**old_format, "last_attempt_message": "ai.py exited 1"}))
+        # remote state unreadable
+        self.fail_ssh(9, "ssh: connect to host github.com port 22: Operation timed out")
+        self.assertTrue(publication(record))
 
     def test_recent_unpushed_commit_is_a_note(self) -> None:
         """An unpushed commit younger than 24 h is not a problem."""

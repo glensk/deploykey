@@ -93,18 +93,18 @@ class NetworkPhaseTest(Sandbox):
     def test_findings_keep_their_content_and_order(self) -> None:
         """Still inventory order, and ``stuck`` still sees the ``live_oid`` of its own probe.
 
-        ``check_stuck`` runs inside the per-consumer traversal, right after the probe
-        that fills ``live_oid`` — prefetching the reads must not move either.
+        ``check_evidence`` and ``check_stuck`` run inside the per-consumer traversal, after
+        the probe that fills ``live_oid`` — prefetching the reads must not move any of them.
         """
         self.commit(self.checkout)
         report = run_check(self.inventory(self.raw()), helper=HELPER, api=Api())
         self.assertEqual(
             [(f.row, f.cls) for f in report.findings],
-            [("demo-push", "publication"), ("demo-push", "key-config"), ("demo-push", "stuck")]
+            [("demo-push", "key-config"), ("demo-push", "publication"), ("demo-push", "stuck")]
             + [
                 (f"demo-pull-{n}", cls)
                 for n in range(PROBES - 1)
-                for cls in ("publication", "key-config")
+                for cls in ("key-config", "publication")
             ],
         )
         stuck = [f for f in report.findings if f.cls == "stuck"]

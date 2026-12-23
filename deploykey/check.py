@@ -7,8 +7,10 @@ Five classes of red, per inventory row (credplane PLAN_unattended-push-keys.md (
    CLI (or its ``uv_lock`` pin), the runtime JSON differing from the TOML source,
    and a live read-only ``ls-remote`` probe that fails authentication (the probe
    is configuration evidence only — it never counts as a publication);
-2. ``publication``: the consumer's last recorded attempt failed, or a periodic
-   consumer's last success is older than ``max_success_age_s``;
+2. ``publication``: the consumer's last recorded attempt failed and its commit is
+   not in the live remote branch by now (a later push by hand delivers it without
+   touching the record), or a periodic consumer's last success is older than
+   ``max_success_age_s``;
 3. ``stuck``: the checkout is ahead of (or diverged from) the **live** remote OID
    with the oldest unpushed commit older than 24 h (behind is a note);
 4. ``log``: a legacy log shows an ssh auth failure that no later success cleared;
@@ -334,6 +336,8 @@ class Checker:
         if consumer.status == "planned":
             self.add(consumer.label, "key-config", "note", "planned, not provisioned yet")
             return
+        if not self.offline:
+            self.probe(consumer)  # first: check_evidence and check_stuck read live_oid
         if consumer.status == "active":
             if consumer.helper_sha != self.helper:
                 self.add(
@@ -375,10 +379,8 @@ class Checker:
             )
         if consumer.log:
             self.check_log(consumer)
-        if not self.offline:
-            self.probe(consumer)
-            if self.inv.key_of(consumer).direction == "write":
-                self.check_stuck(consumer)
+        if not self.offline and self.inv.key_of(consumer).direction == "write":
+            self.check_stuck(consumer)
 
     def _probe_call(self, consumer: Consumer) -> subprocess.CompletedProcess[str]:
         """The one network read of :meth:`probe`; raises what :meth:`probe` catches.
@@ -437,6 +439,23 @@ class Checker:
         self.add(consumer.label, "key-config", level, f"{what}: {text[-300:]}")
 
     # -- class 2 --------------------------------------------------------------
+    def _delivered(self, consumer: Consumer, record: dict[str, Any]) -> str | None:
+        """The failed attempt's commit when the live remote branch already contains it.
+
+        ``None`` on any doubt, which keeps the failure red: the attempt names no commit,
+        the remote was not read in this run (offline, probe failed), or its tip is not in
+        the checkout, so ancestry cannot be decided (a check never fetches).
+        """
+        sha = evidence.undelivered_commit(record)
+        remote = self.live_oid.get(consumer.label)
+        if not sha or not remote:
+            return None
+        try:
+            proc = git(consumer, "merge-base", "--is-ancestor", sha, remote)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return sha if proc.returncode == 0 else None
+
     def check_evidence(self, consumer: Consumer) -> None:
         """The last real attempt, and the age of the last success for periodic rows."""
         record = evidence.read(consumer.evidence)
@@ -444,7 +463,16 @@ class Checker:
             self.add(consumer.label, "publication", "note", "no publication recorded yet")
             return
         rc = record.get("last_attempt_rc")
-        if rc != 0:
+        delivered = self._delivered(consumer, record) if rc != 0 else None
+        if delivered:
+            self.add(
+                consumer.label,
+                "publication",
+                "note",
+                f"last attempt {record.get('last_attempt_at')} failed (rc={rc}), resolved: "
+                f"commit {delivered[:12]} is in the remote branch",
+            )
+        elif rc != 0:
             self.add(
                 consumer.label,
                 "publication",

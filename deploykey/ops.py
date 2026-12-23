@@ -130,6 +130,7 @@ class Outcome:
     message: str
     pushed_sha: str | None = None
     remote_oid: str | None = None
+    failed_sha: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -272,7 +273,11 @@ def _push_locked(
             cwd=worktree,
         )
     except subprocess.TimeoutExpired:
-        return Outcome(EXIT_FAILED, f"push timed out after {inv.settings.net_timeout_s}s")
+        return Outcome(
+            EXIT_FAILED,
+            f"push timed out after {inv.settings.net_timeout_s}s",
+            failed_sha=sha,
+        )
     text = f"{proc.stdout}\n{proc.stderr}".strip()
     if proc.returncode == 0:
         return Outcome(
@@ -286,8 +291,13 @@ def _push_locked(
             EXIT_FAILED,
             f"non-fast-forward: {dst} on {consumer.remote} moved; commit {sha[:12]} kept "
             f"locally, no rebase — retry next cycle. {_tail(text)}",
+            failed_sha=sha,
         )
-    return Outcome(EXIT_FAILED, f"push failed (git rc={proc.returncode}): {_tail(text)}")
+    return Outcome(
+        EXIT_FAILED,
+        f"push failed (git rc={proc.returncode}): {_tail(text)}",
+        failed_sha=sha,
+    )
 
 
 def _tail(text: str, lines: int = 6) -> str:
@@ -336,6 +346,7 @@ def _attempt(
             helper=helper_sha(),
             pushed_sha=outcome.pushed_sha,
             remote_oid=outcome.remote_oid,
+            failed_sha=outcome.failed_sha,
         )
     return outcome
 

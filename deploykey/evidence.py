@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +25,11 @@ FIELDS = (
     "last_success_at",
     "pushed_sha",
     "remote_oid",
+    "failed_sha",
     "helper_sha",
 )
+
+_KEPT_RE = re.compile(r"\bcommit ([0-9a-f]{12,40}) kept locally\b")
 
 
 def now_iso() -> str:
@@ -52,8 +56,13 @@ def record(
     helper: str,
     pushed_sha: str | None = None,
     remote_oid: str | None = None,
+    failed_sha: str | None = None,
 ) -> dict[str, Any]:
-    """Write one attempt; on success also the success fields. Returns the record."""
+    """Write one attempt; on success also the success fields. Returns the record.
+
+    *failed_sha* is the commit a failed push did not deliver; it describes the last
+    attempt, so every attempt overwrites it (``None`` when no commit was involved).
+    """
     previous = read(path) or {}
     at = now_iso()
     data: dict[str, Any] = {name: previous.get(name) for name in FIELDS}
@@ -63,6 +72,7 @@ def record(
         last_attempt_at=at,
         last_attempt_rc=rc,
         last_attempt_message=message[-2000:],
+        failed_sha=failed_sha,
         helper_sha=helper,
     )
     if rc == 0:
@@ -70,6 +80,19 @@ def record(
     data["schema"] = 1
     write_json_atomic(Path(path), data, mode=0o644)
     return data
+
+
+def undelivered_commit(data: dict[str, Any]) -> str | None:
+    """The commit the failed attempt in *data* did not push, ``None`` when it names none.
+
+    Records written before ``failed_sha`` existed name it only in the message of a
+    non-fast-forward rejection.
+    """
+    sha = data.get("failed_sha")
+    if isinstance(sha, str) and sha:
+        return sha
+    match = _KEPT_RE.search(str(data.get("last_attempt_message") or ""))
+    return match.group(1) if match else None
 
 
 def parse_iso(value: Any) -> _dt.datetime | None:
