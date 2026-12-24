@@ -20,7 +20,7 @@ from typing import Any
 from unittest import mock
 
 import deploykey
-from deploykey import cli_git, evidence, inventory, ops
+from deploykey import cli_git, evidence, ops
 from deploykey._common import EXIT_FAILED, EXIT_OK, EXIT_REFUSED, DeployKeyError, RefusedError
 from deploykey.gitenv import append_git_config, git_common_dir, git_env, local_env, ssh_command
 from deploykey.inventory import Inventory, build, parse_remote_url, validate_refspec
@@ -105,37 +105,13 @@ class InventoryTest(Sandbox):
             inv.keys["github-demo-write"].known_hosts, str(self.keydir / "known_hosts_github.com")
         )
 
-    def test_default_path_mydotfiles(self) -> None:
-        """settings.path defaults to mydotfiles' bin/ where the code-root resolver puts it.
-
-        Without the resolver it is the legacy vault path; a resolver error is refused (no
-        stale fallback); an explicit path never consults the resolver.
-        """
-        fake = self.root / "coderoot.py"
-        resolver = (
-            "from pathlib import Path\n"
-            "class CodeRootError(LookupError):\n    pass\n"
-            "def repo_dir(key, reg=None, *, check=True):\n"
-            "    if MODE == 'error':\n        raise CodeRootError(key)\n"
-            "    return Path('/code/github.com/glensk') / key\n"
+    def test_default_path(self) -> None:
+        """The default settings.path once held mydotfiles' bin/; it names no checkout now."""
+        local_bin = os.path.expanduser("~/.local/bin")
+        self.assertEqual(
+            build(self.raw_inventory()).settings.path,
+            f"{local_bin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         )
-        legacy = os.path.expanduser(inventory.LEGACY_MYDOTFILES) + "/bin"
-        cases = [("absent", legacy), ("moved", "/code/github.com/glensk/mydotfiles/bin")]
-        for mode, entry in cases:
-            with self.subTest(mode=mode):
-                if mode != "absent":
-                    fake.write_text(f"MODE = {mode!r}\n" + resolver)
-                with mock.patch.object(inventory, "CODEROOT_FILE", str(fake)):
-                    path = build(self.raw_inventory()).settings.path.split(os.pathsep)
-                self.assertEqual(path[1], entry)
-                self.assertEqual(path[-1], "/sbin")
-        broken = self.root / "coderoot-error.py"  # a new file: no stale __pycache__ entry
-        broken.write_text("MODE = 'error'\n" + resolver)
-        with mock.patch.object(inventory, "CODEROOT_FILE", str(broken)):
-            self._refused(self.raw_inventory(), "set [settings] path explicitly")
-            raw = self.raw_inventory()
-            raw["settings"]["path"] = "/usr/bin:/bin"
-            self.assertEqual(build(raw).settings.path, "/usr/bin:/bin")
 
     def _refused(self, raw: dict, needle: str) -> None:  # type: ignore[type-arg]
         with self.assertRaises(RefusedError) as ctx:
